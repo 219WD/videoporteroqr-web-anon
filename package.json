@@ -7,7 +7,8 @@
     "dev": "vite",
     "build": "tsc -p tsconfig.json && vite build",
     "build:staging": "tsc -p tsconfig.json && vite build --mode staging",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test:deployment": "node --experimental-strip-types --test test/deployment-url.test.ts"
   },
   "dependencies": {
     "@radix-ui/react-slot": "^1.2.4",
