@@ -4,6 +4,7 @@ import { ChatPage } from './pages/ChatPage';
 import { QrPage } from './pages/QrPage';
 import { LandingPage } from './pages/LandingPage';
 import { NotFoundPage } from './pages/NotFoundPage';
+import { AccountDeletionPage } from './pages/AccountDeletionPage';
 import { WebSocketBridge } from './components/WebSocketBridge';
 
 export default function App() {
@@ -36,6 +37,7 @@ export default function App() {
 
       <div className={showSplash ? 'opacity-0' : 'opacity-100 transition-opacity duration-300'}>
         <Routes>
+          <Route path="/eliminar-cuenta" element={<AccountDeletionPage />} />
           <Route path="/" element={<LandingPage />} />
           <Route path="/qr/:code" element={<QrPage />} />
           <Route path="/chat/:conversationId" element={<ChatPage />} />

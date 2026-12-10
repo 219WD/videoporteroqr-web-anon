@@ -1,0 +1,17 @@
+services:
+  - type: web
+    runtime: static
+    name: videoporteroqr-web-staging
+    branch: staging
+    autoDeployTrigger: off
+    buildCommand: npm ci && npm run build:staging
+    staticPublishPath: ./dist
+    envVars:
+      - key: VITE_DEPLOYMENT_ENV
+        value: staging
+      - key: VITE_LOG_ENABLED
+        value: "false"
+      - key: VITE_BACKEND_URL
+        sync: false
+      - key: VITE_SOCKET_URL
+        sync: false

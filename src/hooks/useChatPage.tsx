@@ -3,6 +3,7 @@ import { createLogger } from "../utils/logger";
 import { connectSocket, getSocket } from "../lib/socket";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { CHAT_EVENTS } from "../lib/chatContract";
+import { clearChatSession, getGuestToken, loadChatSession } from "../lib/session";
 
 const log = createLogger('chat-page');
 
@@ -113,13 +114,7 @@ export const useChatPage = () => {
 
   const emitMessageStatus = (messageId: string, status: 'delivered' | 'read') => {
     const currentSocket = connectSocket();
-    currentSocket.emit(status === 'read' ? CHAT_EVENTS.MESSAGE_READ : CHAT_EVENTS.MESSAGE_DELIVERED, {
-      conversationId,
-      messageId,
-      role: myRole,
-      sender: myRole,
-      targetRole: myRole === 'guest' ? 'host' : 'guest',
-    });
+      currentSocket.emit(status === 'read' ? CHAT_EVENTS.MESSAGE_READ : CHAT_EVENTS.MESSAGE_DELIVERED, { messageId });
   };
 
   const acknowledgeMessages = (items: ChatMessage[]) => {
@@ -168,10 +163,16 @@ export const useChatPage = () => {
       return;
     }
 
-    const currentSocket = connectSocket();
-    log.info('chat:join', {
-      conversationId,
-    });
+    const session = loadChatSession();
+    const token = getGuestToken();
+    if (!token || session?.conversationId !== conversationId) {
+      setLoading(false);
+      setError('La sesión de visitante venció. Escaneá nuevamente el código QR.');
+      clearChatSession();
+      return;
+    }
+    const currentSocket = connectSocket(token);
+    log.info('chat:join');
 
     const handleConversationState = (payload: any) => {
       const incomingConversationId = payload?.conversationId || payload?.conversation?.conversationId;
@@ -207,7 +208,6 @@ export const useChatPage = () => {
       }
 
       log.info('chat:state', {
-        conversationId,
         messageCount: Array.isArray(payload?.messages) ? payload.messages.length : null,
       });
 
@@ -265,8 +265,6 @@ export const useChatPage = () => {
       }
 
       log.info('chat:message:new', {
-        conversationId,
-        messageId: nextMessage.id,
         sender: nextMessage.sender,
       });
 
@@ -327,17 +325,22 @@ export const useChatPage = () => {
       if (payload?.conversationId !== conversationId || payload?.role !== 'host') return;
       setVisitorTyping(payload.isTyping === true);
     };
+    const handleConnectError = () => {
+      setLoading(false);
+      setError('La sesión de visitante venció. Escaneá nuevamente el código QR.');
+      clearChatSession();
+    };
 
     currentSocket.on(CHAT_EVENTS.CONVERSATION_STATE, handleConversationState);
     currentSocket.on(CHAT_EVENTS.MESSAGE_NEW, handleMessageNew);
     currentSocket.on(CHAT_EVENTS.MESSAGE_STATUS, handleMessageStatus);
     currentSocket.on(CHAT_EVENTS.TYPING, handleTyping);
+    currentSocket.on('connect_error', handleConnectError);
 
     currentSocket.emit(
       CHAT_EVENTS.JOIN,
       {
         conversationId,
-        role: 'guest',
       },
       (response: any) => {
         if (!response?.ok) {
@@ -390,7 +393,8 @@ export const useChatPage = () => {
       currentSocket.off(CHAT_EVENTS.MESSAGE_NEW, handleMessageNew);
       currentSocket.off(CHAT_EVENTS.MESSAGE_STATUS, handleMessageStatus);
       currentSocket.off(CHAT_EVENTS.TYPING, handleTyping);
-      currentSocket.emit(CHAT_EVENTS.TYPING, { conversationId, role: 'guest', isTyping: false });
+      currentSocket.off('connect_error', handleConnectError);
+      currentSocket.emit(CHAT_EVENTS.TYPING, { isTyping: false });
       if (typingStopTimerRef.current) window.clearTimeout(typingStopTimerRef.current);
     };
   }, [conversationId, navigate, socket]);
@@ -403,25 +407,17 @@ export const useChatPage = () => {
     setSending(true);
     setComposer('');
     setError(null);
-    log.info('message:send', { conversationId, textLength: text.length, hostId: hostId || null });
+    log.info('message:send', { textLength: text.length });
 
     currentSocket.emit(
       CHAT_EVENTS.MESSAGE_SEND,
-      {
-        conversationId,
-        hostId,
-        guestName,
-        sender: 'guest',
-        senderName: guestName,
-        text,
-      },
+      { text },
       (response: any) => {
         setSending(false);
 
         if (!response?.ok) {
           setError(response?.error || 'No pudimos enviar el mensaje');
           log.warn('message:failed', {
-            conversationId,
             error: response?.error || null,
           });
           return;
@@ -436,7 +432,7 @@ export const useChatPage = () => {
 
             return [...current, nextMessage];
           });
-        currentSocket.emit(CHAT_EVENTS.TYPING, { conversationId, role: 'guest', isTyping: false });
+        currentSocket.emit(CHAT_EVENTS.TYPING, { isTyping: false });
         }
 
         const expireAt = getExpireAtFromPayload(response);
@@ -451,14 +447,12 @@ export const useChatPage = () => {
     setComposer(value);
     const currentSocket = connectSocket();
     currentSocket.emit(CHAT_EVENTS.TYPING, {
-      conversationId,
-      role: 'guest',
       isTyping: Boolean(value.trim()),
     });
     if (typingStopTimerRef.current) window.clearTimeout(typingStopTimerRef.current);
     if (value.trim()) {
       typingStopTimerRef.current = window.setTimeout(() => {
-        currentSocket.emit(CHAT_EVENTS.TYPING, { conversationId, role: 'guest', isTyping: false });
+        currentSocket.emit(CHAT_EVENTS.TYPING, { isTyping: false });
       }, 800);
     }
   }

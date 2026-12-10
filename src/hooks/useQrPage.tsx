@@ -2,8 +2,7 @@ import { useNavigate, useParams } from "react-router-dom";
 import { createLogger } from "../utils/logger";
 import { useEffect, useMemo, useState } from "react";
 import { api } from "../lib/api";
-import { connectSocket } from "../lib/socket";
-import { CHAT_EVENTS } from "../lib/chatContract";
+import { saveChatSession } from "../lib/session";
 
 const log = createLogger('qr-page');
 
@@ -47,25 +46,19 @@ export const useQrPage = () => {
       setLoading(true);
 
       try {
-        log.info('host:lookup:start', { qrCode });
         const { data } = await api.get(`/auth/host-by-qr/${encodeURIComponent(qrCode)}`);
         if (!active) {
           return;
         }
 
         setHost(data?.host || null);
-        log.info('host:lookup:ok', {
-          qrCode,
-          hostId: data?.host?.id || null,
-          hostName: data?.host?.name || null,
-        });
       } catch {
         if (!active) {
           return;
         }
 
         setHost(null);
-        log.warn('host:lookup:failed', { qrCode });
+        log.warn('host:lookup:failed');
       } finally {
         if (active) {
           setLoading(false);
@@ -94,8 +87,13 @@ export const useQrPage = () => {
       return;
     }
 
-    if (!host?.qrCode) {
+    if (!qrCode) {
       setError('No pudimos leer ese QR');
+      return;
+    }
+
+    if (!host) {
+      setError('No pudimos cargar la información del timbre. Intentá nuevamente.');
       return;
     }
 
@@ -108,55 +106,30 @@ export const useQrPage = () => {
       return;
     }
 
-    const socket = connectSocket();
     setError(null);
     setStarting(true);
-    log.info('flow:start', {
-      qrCode,
-      guestFullName: fullName,
-      hostId: host?.id || null,
-      hostName: host?.name || null,
-      hasMessage: Boolean(initialMessage),
-    });
-
-    socket.timeout(15000).emit(
-      CHAT_EVENTS.SESSION_START,
-      {
-        qrCode,
-        guestName: fullName,
+    try {
+      const { data } = await api.post('/auth/guest-sessions', { qrCode, guestName: fullName, initialMessage });
+      const conversationId = data?.conversationId;
+      if (!conversationId || !data?.guestToken) throw new Error('session_invalid');
+      saveChatSession({
+        conversationId,
+        guestToken: data.guestToken,
+        guestFullName: data.guestName || fullName,
         initialMessage,
-      },
-      (err: unknown, response: any) => {
-        setStarting(false);
-
-        if (err) {
-          setError('No pudimos iniciar la conversacion');
-          log.warn('flow:start:timeout', { qrCode });
-          return;
-        }
-
-        if (!response?.ok) {
-          setError(response?.error || 'No pudimos iniciar la conversacion');
-          log.warn('flow:start:failed', {
-            qrCode,
-            error: response?.error || null,
-          });
-          return;
-        }
-
-        const conversationId = response?.conversationId || '';
-
-        if (!conversationId) {
-          setError('No pudimos iniciar la conversacion');
-          log.warn('flow:start:missing-conversation-id', { qrCode });
-          return;
-        }
-
-        navigate(`/chat/${encodeURIComponent(conversationId)}`, {
-          replace: true,
-        });
-      },
-    );
+        qrCode,
+        hostName: data.host?.visitorDisplayName || data.host?.name || host?.name || 'Portero',
+        hostId: '',
+        mode: 'chat',
+        expiresAt: data.expiresAt || null,
+      });
+      navigate(`/chat/${encodeURIComponent(conversationId)}`, { replace: true });
+    } catch (requestError: any) {
+      setError(requestError?.response?.data?.error || 'No pudimos iniciar la conversacion');
+      log.warn('flow:start:failed');
+    } finally {
+      setStarting(false);
+    }
   }
 
   return {
